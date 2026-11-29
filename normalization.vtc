@@ -1,0 +1,38 @@
+varnishtest "Verify Cache Key Normalization: Tracking Removal and Query Sorting"
+
+server s1 {
+    # The origin server should ONLY receive ONE request despite 4 client requests
+    rxreq
+    expect req.url == "/search?category=shoes&page=2"
+    txresp -body "Shoe Search Results"
+} -start
+
+varnish v1 -vcl+backend {
+    include "${pwd}/normalization.vcl";
+} -start
+
+client c1 {
+    # 1. Request with unordered params + utm_campaign + fbclid -> MISS
+    txreq -url "/search?page=2&utm_campaign=spring&category=shoes&fbclid=xyz123"
+    rxresp
+    expect resp.status == 200
+    expect resp.http.X-Cache == "MISS"
+    expect resp.http.X-Normalized-URL == "/search?category=shoes&page=2"
+
+    # 2. Request with reversed valid params + gclid -> HIT
+    txreq -url "/search?category=shoes&gclid=abc&page=2"
+    rxresp
+    expect resp.status == 200
+    expect resp.http.X-Cache == "HIT"
+
+    # 3. Request with clean sorted URL -> HIT
+    txreq -url "/search?category=shoes&page=2"
+    rxresp
+    expect resp.status == 200
+    expect resp.http.X-Cache == "HIT"
+
+    # 4. Separate test: URL with ONLY tracking params strips cleanly to root path
+    txreq -url "/?utm_source=email&utm_medium=social"
+    rxresp
+    expect resp.http.X-Normalized-URL == "/"
+} -run
